@@ -13,6 +13,8 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.UUID;
+
 @Service
 @RequiredArgsConstructor
 public class TenantOnboardingService {
@@ -75,5 +77,13 @@ public class TenantOnboardingService {
             return false;
         }
         return !schoolRepository.existsBySlug(slug.trim().toLowerCase());
+    }
+
+    @Transactional
+    public School updateSchoolAccess(UUID schoolId, boolean enabled) {
+        School school = schoolRepository.findById(schoolId)
+                .orElseThrow(() -> new IllegalArgumentException("School not found: " + schoolId));
+        school.setSubscriptionStatus(enabled ? "ACTIVE" : "SUSPENDED");
+        return schoolRepository.save(school);
     }
 }
