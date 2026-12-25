@@ -1,8 +1,10 @@
+/*
 package com.edumanage.fee;
 
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.UUID;
+
 public record FeeReceiptResponse(
         UUID receiptId,
         String receiptNumber,
@@ -21,5 +23,6 @@ public record FeeReceiptResponse(
         String admissionNumber,
         String className,
         String guardianName,
-        String guardianPhone
-) {}
+        String guardianPhone,
+        String schoolName
+) {}*/

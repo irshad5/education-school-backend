@@ -1,14 +1,13 @@
-CREATE TABLE IF NOT EXISTS fee_payments (
-    id UUID PRIMARY KEY,
-    tenant_id UUID NOT NULL,
-    invoice_id UUID NOT NULL REFERENCES fee_invoices(id) ON DELETE CASCADE,
-    student_id UUID NOT NULL,
-    receipt_number VARCHAR(50) NOT NULL,
-    amount NUMERIC(12, 2) NOT NULL,
-    payment_method VARCHAR(40) NOT NULL,
-    notes TEXT,
-    paid_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
-);
-
-CREATE INDEX IF NOT EXISTS idx_fee_payments_tenant_invoice
-    ON fee_payments (tenant_id, invoice_id);
+-- Backfill any school that exists in schools but is missing from tenants
+INSERT INTO tenants (id, name, code, status, slug, contact_email, contact_phone)
+SELECT
+    s.id,
+    s.name,
+    UPPER(REPLACE(s.slug, '-', '_')),
+    COALESCE(NULLIF(TRIM(s.subscription_status), ''), 'ACTIVE'),
+    s.slug,
+    s.contact_email,
+    s.contact_phone
+FROM schools s
+LEFT JOIN tenants t ON t.id = s.id
+WHERE t.id IS NULL;

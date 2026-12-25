@@ -2,9 +2,12 @@ package com.edumanage.fee;
 
 import com.edumanage.fee.FeeDtos.CreateFeeInvoiceRequest;
 import com.edumanage.fee.FeeDtos.FeeInvoiceResponse;
+import com.edumanage.fee.FeeDtos.FeeReceiptResponse;
 import com.edumanage.fee.FeeDtos.RecordPaymentRequest;
 import com.edumanage.student.Student;
 import com.edumanage.student.StudentRepository;
+import com.edumanage.tenant.entity.School;
+import com.edumanage.tenant.repository.SchoolRepository;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
@@ -22,11 +25,18 @@ public class FeeService {
     private final FeeInvoiceRepository invoices;
     private final StudentRepository students;
     private final FeePaymentRepository pay_ments;
+    private final SchoolRepository schoolRepository;
 
-    public FeeService(FeeInvoiceRepository invoices, StudentRepository students, FeePaymentRepository pay_ments) {
+    public FeeService(
+            FeeInvoiceRepository invoices,
+            StudentRepository students,
+            FeePaymentRepository pay_ments,
+            SchoolRepository schoolRepository
+    ) {
         this.invoices = invoices;
         this.students = students;
         this.pay_ments = pay_ments;
+        this.schoolRepository = schoolRepository;
     }
 
     @Transactional(readOnly = true)
@@ -66,18 +76,39 @@ public class FeeService {
         FeeInvoice inv = invoices.findByIdAndTenantId(id, tenantId)
                 .orElseThrow(() -> new NoSuchElementException("Fee invoice not found"));
 
-        BigDecimal newPaid = inv.getPaidAmount().add(req.amount());
-        if (newPaid.compareTo(inv.getAmount()) > 0) {
+        BigDecimal currentPaid = inv.getPaidAmount() != null ? inv.getPaidAmount() : BigDecimal.ZERO;
+        BigDecimal invoiceAmount = inv.getAmount() != null ? inv.getAmount() : BigDecimal.ZERO;
+        BigDecimal paymentAmount = req.amount() != null ? req.amount() : BigDecimal.ZERO;
+
+        BigDecimal newPaid = currentPaid.add(paymentAmount);
+        if (newPaid.compareTo(invoiceAmount) > 0) {
             throw new IllegalArgumentException("Payment exceeds remaining invoice balance");
         }
 
+        Instant now = Instant.now();
+        String method = req.paymentMethod() != null && !req.paymentMethod().isBlank()
+                ? req.paymentMethod().trim()
+                : "CASH";
+        String cleanedNotes = (req.notes() != null && !req.notes().isBlank()) ? req.notes().trim() : null;
+
         inv.setPaidAmount(newPaid);
-        inv.setPaymentMethod(req.paymentMethod().trim());
-        inv.setPaidAt(Instant.now());
-        inv.setStatus(newPaid.compareTo(inv.getAmount()) >= 0 ? "PAID" : "PARTIAL");
-        if (req.notes() != null && !req.notes().isBlank()) {
-            inv.setNotes(req.notes().trim());
+        inv.setPaymentMethod(method);
+        inv.setPaidAt(now);
+        inv.setStatus(newPaid.compareTo(invoiceAmount) >= 0 ? "PAID" : "PARTIAL");
+        if (cleanedNotes != null) {
+            inv.setNotes(cleanedNotes);
         }
+
+        FeePayment payment = new FeePayment();
+        payment.setTenantId(tenantId);
+        payment.setInvoiceId(inv.getId());
+        payment.setStudentId(inv.getStudentId());
+        payment.setReceiptNumber("RCPT-" + inv.getInvoiceNumber() + "-" + now.toEpochMilli());
+        payment.setAmount(paymentAmount);
+        payment.setPaymentMethod(method);
+        payment.setNotes(cleanedNotes);
+        payment.setPaidAt(now);
+        pay_ments.save(payment);
 
         Student student = students.findByIdAndTenantId(inv.getStudentId(), tenantId).orElse(null);
         return toResponse(invoices.save(inv), student);
@@ -115,11 +146,12 @@ public class FeeService {
         FeeInvoice inv = invoices.findByIdAndTenantId(id, tenantId)
                 .orElseThrow(() -> new NoSuchElementException("Fee invoice not found"));
         Student student = students.findByIdAndTenantId(inv.getStudentId(), tenantId).orElse(null);
+        String schoolName = resolveSchoolName(tenantId);
 
         List<FeePayment> list = pay_ments.findAllByTenantIdAndInvoiceIdOrderByPaidAtDesc(tenantId, id);
         if (!list.isEmpty()) {
             return list.stream()
-                    .map(p -> toReceiptResponse(p, inv, student))
+                    .map(p -> toReceiptResponse(p, inv, student, schoolName))
                     .toList();
         }
 
@@ -134,13 +166,28 @@ public class FeeService {
             legacy.setPaymentMethod(inv.getPaymentMethod() != null ? inv.getPaymentMethod() : "CASH");
             legacy.setNotes(inv.getNotes());
             legacy.setPaidAt(inv.getPaidAt() != null ? inv.getPaidAt() : Instant.now());
-            return List.of(toReceiptResponse(legacy, inv, student));
+            return List.of(toReceiptResponse(legacy, inv, student, schoolName));
         }
 
         return List.of();
     }
 
-    private FeeDtos.FeeReceiptResponse toReceiptResponse(FeePayment p, FeeInvoice inv, Student student) {
+    private String resolveSchoolName(UUID tenantId) {
+        if (tenantId == null) {
+            return "School";
+        }
+        return schoolRepository.findById(tenantId)
+                .map(School::getName)
+                .filter(name -> name != null && !name.isBlank())
+                .orElse("School");
+    }
+
+    private FeeDtos.FeeReceiptResponse toReceiptResponse(
+            FeePayment p,
+            FeeInvoice inv,
+            Student student,
+            String schoolName
+    ) {
         String fullName = student != null
                 ? (student.getFirstName() + (student.getLastName() != null ? " " + student.getLastName() : "")).trim()
                 : "Unknown Student";
@@ -149,25 +196,31 @@ public class FeeService {
                 ? (student.getClassName() + (student.getSectionName() != null ? " " + student.getSectionName() : "")).trim()
                 : "—";
 
+        BigDecimal totalInvoice = inv.getAmount() != null ? inv.getAmount() : BigDecimal.ZERO;
+        BigDecimal totalPaid = inv.getPaidAmount() != null ? inv.getPaidAmount() : BigDecimal.ZERO;
+        BigDecimal paidNow = p.getAmount() != null ? p.getAmount() : BigDecimal.ZERO;
+        BigDecimal balanceRemaining = totalInvoice.subtract(totalPaid);
+
         return new FeeDtos.FeeReceiptResponse(
                 p.getId(),
                 p.getReceiptNumber(),
                 p.getPaidAt(),
                 p.getPaymentMethod(),
-                p.getAmount(),
+                paidNow,
                 p.getNotes(),
                 inv.getId(),
                 inv.getInvoiceNumber(),
                 inv.getFeeTitle(),
-                inv.getAmount(),
-                inv.getPaidAmount(),
-                inv.getAmount().subtract(inv.getPaidAmount()),
+                totalInvoice,
+                totalPaid,
+                balanceRemaining,
                 inv.getStatus(),
                 fullName,
                 admNo,
                 className,
                 student != null && student.getGuardianName() != null ? student.getGuardianName() : "—",
-                student != null && student.getGuardianPhone() != null ? student.getGuardianPhone() : "—"
+                student != null && student.getGuardianPhone() != null ? student.getGuardianPhone() : "—",
+                schoolName
         );
     }
 }

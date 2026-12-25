@@ -12,6 +12,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.jdbc.core.JdbcTemplate;
 
 import java.util.UUID;
 
@@ -23,6 +24,7 @@ public class TenantOnboardingService {
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
     private final JwtService jwtService;
+    private final JdbcTemplate jdbcTemplate;
 
     @Transactional
     public AuthResponse registerSchool(SchoolOnboardingRequest request) {
@@ -49,6 +51,26 @@ public class TenantOnboardingService {
         school.setSubscriptionStatus("ACTIVE");
         school.setOnboardingCompleted(false);
         School savedSchool = schoolRepository.save(school);
+        // Immediately after: School savedSchool = schoolRepository.save(school);
+        String code = savedSchool.getSlug().trim().toUpperCase().replace('-', '_');
+        String status = savedSchool.getSubscriptionStatus() != null && !savedSchool.getSubscriptionStatus().isBlank()
+                ? savedSchool.getSubscriptionStatus().trim().toUpperCase()
+                : "ACTIVE";
+
+        jdbcTemplate.update(
+                """
+                INSERT INTO tenants (id, name, code, status, slug, contact_email, contact_phone)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT (id) DO NOTHING
+                """,
+                savedSchool.getId(),
+                savedSchool.getName(),
+                code,
+                status,
+                savedSchool.getSlug(),
+                savedSchool.getContactEmail(),
+                savedSchool.getContactPhone()
+        );
 
         User adminUser = new User();
         adminUser.setSchoolId(savedSchool.getId());
@@ -83,7 +105,15 @@ public class TenantOnboardingService {
     public School updateSchoolAccess(UUID schoolId, boolean enabled) {
         School school = schoolRepository.findById(schoolId)
                 .orElseThrow(() -> new IllegalArgumentException("School not found: " + schoolId));
-        school.setSubscriptionStatus(enabled ? "ACTIVE" : "SUSPENDED");
-        return schoolRepository.save(school);
+        String nextStatus = enabled ? "ACTIVE" : "SUSPENDED";
+        //school.setSubscriptionStatus(enabled ? "ACTIVE" : "SUSPENDED");
+        school.setSubscriptionStatus(nextStatus);
+        School updated = schoolRepository.save(school);
+        jdbcTemplate.update(
+                "UPDATE tenants SET status = ? WHERE id = ?",
+                nextStatus,
+                schoolId
+        );
+        return updated;
     }
 }
