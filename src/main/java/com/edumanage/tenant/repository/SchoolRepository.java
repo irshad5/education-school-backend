@@ -11,4 +11,5 @@ public interface SchoolRepository extends JpaRepository<School, UUID> {
     Optional<School> findBySlug(String slug);
 
     boolean existsBySlug(String slug);
+
 }

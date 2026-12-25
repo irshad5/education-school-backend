@@ -49,7 +49,14 @@ public class AuthController {
     }
 
     public record LoginRequest(@Email @NotBlank String email, @NotBlank String password) {}
-    public record LoginResponse(String accessToken, String tokenType, long expiresIn, String fullName, String role) {}
+    public record LoginResponse(
+            String accessToken,
+            String tokenType,
+            long expiresIn,
+            String fullName,
+            String role,
+            String schoolName
+    ) {}
 
     @PostMapping("/login")
     public LoginResponse login(@Valid @RequestBody LoginRequest request) {
@@ -84,8 +91,12 @@ public class AuthController {
             String token = jwtEncoder.encode(
                     JwtEncoderParameters.from(JwsHeader.with(MacAlgorithm.HS256).build(), claims)
             ).getTokenValue();
-
-            return new LoginResponse(token, "Bearer", expirationMinutes * 60, appUser.getFullName(), appUser.getRole());
+            String schoolName = appUser.getTenantId() != null
+                    ? schoolRepository.findById(appUser.getTenantId())
+                    .map(School::getName)
+                    .orElse(null)
+                    : null;
+            return new LoginResponse(token, "Bearer", expirationMinutes * 60, appUser.getFullName(), appUser.getRole(),schoolName);
         }
 
         // 2. Fallback to UserRepository (public.users) where registerSchool saves new school admins
@@ -117,12 +128,19 @@ public class AuthController {
                 JwtEncoderParameters.from(JwsHeader.with(MacAlgorithm.HS256).build(), claims)
         ).getTokenValue();
 
+        String schoolName = schoolUser.getSchoolId() != null
+                ? schoolRepository.findById(schoolUser.getSchoolId())
+                .map(School::getName)
+                .orElse(null)
+                : null;
+
         return new LoginResponse(
                 token,
                 "Bearer",
                 expirationMinutes * 60,
                 schoolUser.getFullName(),
-                schoolUser.getRole().name()
+                schoolUser.getRole().name(),
+                schoolName
         );
     }
     public record AuthResponse(

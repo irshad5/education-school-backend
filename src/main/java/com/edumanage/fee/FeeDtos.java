@@ -62,6 +62,7 @@ public final class FeeDtos {
             String admissionNumber,
             String className,
             String guardianName,
-            String guardianPhone
+            String guardianPhone,
+            String schoolName
     ) {}
 }
